@@ -63,6 +63,11 @@ class ModelProvider(abc.ABC):
 class OpenAIProvider(ModelProvider):
     """OpenAI model provider implementation"""
 
+    DEEP_RESEARCH_MODELS = {
+        "o3-deep-research",
+        "o4-mini-deep-research",
+    }
+
     def __init__(self):
         """Initialize instance variables"""
         self.client = None
@@ -91,6 +96,44 @@ class OpenAIProvider(ModelProvider):
     def generate(self, prompt: str, model: str, stream: bool = False, **params) -> Union[str, Iterator[str]]:
         """Generate text using OpenAI models"""
         try:
+            if model in self.DEEP_RESEARCH_MODELS:
+                if stream:
+                    logging.warning("Streaming is not supported with deep research models. Falling back to non-streaming call.")
+                api_params = {
+                    "model": model,
+                    "input": prompt,
+                }
+
+                # Ensure a web search tool is provided, falling back to default preview tool.
+                tools = params.pop("tools", None)
+                if not tools:
+                    tools = [{"type": "web_search_preview"}]
+                else:
+                    has_web_search = any(tool.get("type") == "web_search_preview" for tool in tools if isinstance(tool, dict))
+                    if not has_web_search:
+                        tools.append({"type": "web_search_preview"})
+                api_params["tools"] = tools
+
+                # Pass through supported optional parameters for Responses API.
+                allowed_params = {
+                    "background",
+                    "metadata",
+                    "reasoning",
+                    "max_output_tokens",
+                    "temperature",
+                    "top_p",
+                    "seed",
+                    "response_format",
+                    "parallel_tool_calls",
+                    "max_tool_calls",
+                }
+                for key, value in list(params.items()):
+                    if key in allowed_params:
+                        api_params[key] = params.pop(key)
+
+                response = self.client.responses.create(**api_params)
+                return self._extract_response_text(response)
+
             # Check if using new SDK or legacy SDK
             if hasattr(self.client, 'chat') and hasattr(self.client.chat, 'completions'):
                 # New SDK style
@@ -144,6 +187,34 @@ class OpenAIProvider(ModelProvider):
         except Exception as e:
             logging.error(f"OpenAI API call failed: {e}")
             return None
+
+    def _extract_response_text(self, response: Any) -> Optional[str]:
+        """Extract plain text output from a Responses API response payload."""
+        text_segments: List[str] = []
+
+        output = getattr(response, "output", None)
+        if output and isinstance(output, list):
+            for item in output:
+                item_type = getattr(item, "type", None)
+                if item_type == "message":
+                    content = getattr(item, "content", [])
+                    for content_item in content:
+                        if getattr(content_item, "type", None) == "output_text":
+                            text = getattr(content_item, "text", None)
+                            if text:
+                                text_segments.append(text)
+                elif item_type == "output_text":
+                    text = getattr(item, "text", None)
+                    if text:
+                        text_segments.append(text)
+
+        if not text_segments:
+            output_text = getattr(response, "output_text", None)
+            if output_text:
+                text_segments.append(output_text)
+
+        combined_text = "\n".join(segment for segment in text_segments if segment)
+        return combined_text.strip() if combined_text else None
 
     def generate_stream(self, **params) -> Iterator[str]:
         """Generate text using OpenAI models with streaming enabled"""

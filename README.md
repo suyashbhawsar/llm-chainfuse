@@ -162,6 +162,10 @@ python main.py --provider gemini --list-models
 python main.py --provider ollama --list-models
 ```
 
+### **Deep Research Models (OpenAI)**
+- The OpenAI deep research models (`o3-deep-research`, `o4-mini-deep-research`) currently ignore the CLI `--max_tokens` flag. Leave the limit unset when using these models to avoid confusion about output length.
+- Deep research runs can take several minutes; consider using `--debug` to see request IDs for manual polling if needed.
+
 ---
 
 ## 🐍 Python API
